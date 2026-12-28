@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Binder Finder</title>
+<style>
+:root{--bg:#f4f6f7;--card:#fff;--ink:#14232b;--mute:#5d6f78;--line:#d3dde1;--acc:#0b6e80;--hit:#ffd24a}
+@media(prefers-color-scheme:dark){:root{--bg:#0f171b;--card:#18242a;--ink:#e7eef1;--mute:#93a6ae;--line:#2c3d45;--acc:#4cc3d6;--hit:#a87900}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:640px;padding:16px;font:16px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+h1{font-size:1.4rem;margin:0 0 12px}
+section,details{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+label{display:block;font-size:.85rem;color:var(--mute);margin-top:8px}
+input,select,textarea,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px;width:100%}
+input[type=checkbox]{width:auto;margin-right:6px}
+button{cursor:pointer;width:auto;margin:8px 6px 0 0}
+button.main{background:var(--acc);border-color:var(--acc);color:var(--bg)}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
+.status{color:var(--mute);font-size:.9rem;margin:8px 0 0}
+.hit{display:block;width:100%;text-align:left;margin:6px 0 0}
+#grid{display:grid;gap:4px;margin-top:8px}
+.slot{aspect-ratio:63/88;border:1px solid var(--line);border-radius:6px;overflow:hidden;position:relative;font-size:.65rem;padding:3px;overflow-wrap:anywhere}
+.slot img{position:absolute;inset:0;width:100%;height:100%}
+.slot.on{outline:4px solid var(--hit);z-index:1}
+</style>
+</head>
+<body>
+<h1>Binder Finder</h1>
+
+<section>
+<label for="pick">Binder</label>
+<select id="pick"></select>
+<button id="new">New</button><button id="refresh">Refresh cards</button><button id="del">Delete</button>
+<p class="status" id="status" role="status"></p>
+</section>
+
+<details id="setup">
+<summary>Binder setup</summary>
+<label for="name">Name</label><input id="name">
+<label for="query">Scryfall query</label><textarea id="query" rows="3"></textarea>
+<div class="row">
+<div><label for="order">Sort by</label><select id="order">
+<option value="released">Release date</option><option value="name">Name</option><option value="set">Set and number</option><option value="color">Color</option><option value="cmc">Mana value</option><option value="rarity">Rarity</option></select></div>
+<div><label for="dir">Direction</label><select id="dir"><option value="asc">Ascending</option><option value="desc">Descending</option></select></div>
+</div>
+<div class="row">
+<div><label for="cols">Columns</label><input id="cols" type="number" min="1" max="12"></div>
+<div><label for="rows">Rows</label><input id="rows" type="number" min="1" max="12"></div>
+<div><label for="copies">Slots per card</label><input id="copies" type="number" min="1" max="20"></div>
+</div>
+<label><input type="checkbox" id="keep">Don't split a card's copies across pages</label>
+<button class="main" id="save">Save and load cards</button>
+</details>
+
+<section>
+<label for="find">Find a card</label>
+<input id="find" type="search" placeholder="e.g. lord of atl" autocomplete="off">
+<div id="results"></div>
+</section>
+
+<section id="view" hidden>
+<div class="row"><button id="prev">Previous</button><strong id="pageLabel" style="text-align:center;align-self:end;padding-bottom:8px"></strong><button id="next">Next</button></div>
+<div id="grid"></div>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const KEY = 'binderFinder.v1';
+let state = {binders: [], current: null};
+try { state = JSON.parse(localStorage.getItem(KEY)) || state; } catch {}
+let page = 0, mark = null, slots = [], busy = false;
+
+const persist = () => {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); return true; }
+  catch { $('status').textContent = 'This browser would not save; binders will be lost on close.'; return false; }
+};
+const current = () => state.binders.find(b => b.id === state.current);
+
+function layout(cards, size, copies, keep) {
+  const out = [];
+  cards.forEach((c, i) => {
+    const used = out.length % size;
+    if (keep && copies <= size && used + copies > size)
+      for (let k = used; k < size; k++) out.push(null);
+    for (let n = 0; n < copies; n++) out.push(i);
+  });
+  return out;
+}
+
+async function fetchCards(b) {
+  let url = 'https://api.scryfall.com/cards/search?' + new URLSearchParams({q: b.query, order: b.order, dir: b.dir});
+  const cards = [];
+  while (url) {
+    const res = await fetch(url);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.details || 'Scryfall error ' + res.status);
+    for (const c of data.data) {
+      const face = c.image_uris ? c : (c.card_faces || [])[0] || {};
+      cards.push({n: c.name, s: c.set.toUpperCase(), c: c.collector_number, i: face.image_uris?.small || ''});
+    }
+    $('status').textContent = `Loading ${cards.length} of ${data.total_cards}…`;
+    url = data.has_more ? data.next_page : null;
+    if (url) await new Promise(r => setTimeout(r, 550));
+  }
+  return cards;
+}
+
+async function load(b) {
+  if (busy) return;
+  busy = true;
+  $('status').textContent = 'Loading from Scryfall…';
+  try {
+    b.cards = await fetchCards(b);
+    const saved = persist();
+    show();
+    if (!saved) $('status').textContent += ' (not saved)';
+  } catch (e) {
+    $('status').textContent = 'Could not load cards: ' + e.message;
+  } finally { busy = false; }
+}
+
+function show() {
+  const sel = $('pick');
+  sel.replaceChildren(...state.binders.map(b => new Option(b.name, b.id)));
+  const b = current();
+  if (b) sel.value = b.id;
+  const f = b || {name: '', query: 't:merfolk unique:cards prefer:oldest game:paper include:extras -is:promo -st:memorabilia', order: 'released', dir: 'asc', cols: 3, rows: 3, copies: 1, keep: true};
+  for (const k of ['name', 'query', 'order', 'dir', 'cols', 'rows', 'copies']) $(k).value = f[k];
+  $('keep').checked = f.keep;
+  if (!b) $('setup').open = true;
+  slots = b?.cards ? layout(b.cards, b.cols * b.rows, b.copies, b.keep) : [];
+  page = 0; mark = null;
+  $('status').textContent = b?.cards ? `${b.cards.length} cards, ${Math.ceil(slots.length / (b.cols * b.rows))} pages` : '';
+  find(); draw();
+}
+
+function draw() {
+  const b = current();
+  $('view').hidden = !slots.length;
+  if (!slots.length) return;
+  const size = b.cols * b.rows, total = Math.ceil(slots.length / size);
+  $('pageLabel').textContent = `Page ${page + 1} of ${total}`;
+  $('prev').disabled = page === 0;
+  $('next').disabled = page === total - 1;
+  $('grid').style.gridTemplateColumns = `repeat(${b.cols},1fr)`;
+  $('grid').replaceChildren(...Array.from({length: size}, (_, k) => {
+    const d = document.createElement('div');
+    d.className = 'slot';
+    const i = slots[page * size + k];
+    if (i != null) {
+      const c = b.cards[i];
+      d.textContent = c.n;
+      d.title = `${c.n} (${c.s} ${c.c})`;
+      if (i === mark) d.classList.add('on');
+      if (c.i.startsWith('https://')) {
+        const img = new Image();
+        img.loading = 'lazy'; img.alt = c.n; img.src = c.i;
+        img.onerror = () => img.remove();
+        d.append(img);
+      }
+    }
+    return d;
+  }));
+}
+
+function find() {
+  const b = current(), q = $('find').value.trim().toLowerCase();
+  $('results').replaceChildren();
+  if (!q || !b?.cards) return;
+  const size = b.cols * b.rows;
+  const hits = b.cards.map((c, i) => [c, i]).filter(([c]) => c.n.toLowerCase().includes(q));
+  if (!hits.length) { $('results').textContent = 'Not in this binder.'; return; }
+  for (const [c, i] of hits.slice(0, 20)) {
+    const first = slots.indexOf(i), last = slots.lastIndexOf(i);
+    const where = s => `page ${Math.floor(s / size) + 1}, row ${Math.floor(s % size / b.cols) + 1}, column ${s % b.cols + 1}`;
+    const btn = document.createElement('button');
+    btn.className = 'hit';
+    btn.textContent = `${c.n} (${c.s}): ${where(first)}` + (last > first ? ` to ${where(last)}` : '');
+    btn.onclick = () => { page = Math.floor(first / size); mark = i; draw(); $('view').scrollIntoView({behavior: 'smooth'}); };
+    $('results').append(btn);
+  }
+  if (hits.length > 20) $('results').append(`${hits.length - 20} more, keep typing.`);
+}
+
+$('save').onclick = () => {
+  if (busy) return;
+  const query = $('query').value.trim();
+  if (!query) { $('status').textContent = 'Enter a Scryfall query first.'; return; }
+  let b = current();
+  if (!b) { b = {id: String(Date.now())}; state.binders.push(b); state.current = b.id; }
+  const num = (id, max) => Math.min(max, Math.max(1, parseInt($(id).value) || 1));
+  const changed = b.query !== query || b.order !== $('order').value || b.dir !== $('dir').value;
+  Object.assign(b, {name: $('name').value.trim() || 'Untitled binder', query, order: $('order').value, dir: $('dir').value,
+    cols: num('cols', 12), rows: num('rows', 12), copies: num('copies', 20), keep: $('keep').checked});
+  if (changed) delete b.cards;
+  persist(); show();
+  $('setup').open = false;
+  if (!b.cards) load(b);
+};
+$('new').onclick = () => { if (busy) return; state.current = null; show(); };
+$('pick').onchange = e => { if (busy) { e.target.value = state.current; return; } state.current = e.target.value; persist(); show(); };
+$('refresh').onclick = () => current() && load(current());
+$('del').onclick = () => {
+  const b = current();
+  if (busy || !b || !confirm(`Delete "${b.name}"?`)) return;
+  state.binders = state.binders.filter(x => x !== b);
+  state.current = state.binders[0]?.id ?? null;
+  persist(); show();
+};
+$('find').oninput = find;
+$('prev').onclick = () => { page--; draw(); };
+$('next').onclick = () => { page++; draw(); };
+show();
+</script>
+</body>
+</html>
