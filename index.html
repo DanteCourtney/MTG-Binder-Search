@@ -34,7 +34,7 @@ button.main{background:var(--acc);border-color:var(--acc);color:var(--bg)}
 <section>
 <label for="pick">Binder</label>
 <select id="pick"></select>
-<button id="new">New</button><button id="refresh">Refresh cards</button><button id="del">Delete</button>
+<button id="new">New</button><button id="refresh">Refresh cards</button><button id="del">Delete</button><button id="share">Share</button><button id="import">Import link</button>
 <p class="status" id="status" role="status"></p>
 </section>
 
@@ -268,7 +268,57 @@ $('find').onkeydown = e => { if (e.key === 'Escape') $('results').hidden = true;
 document.addEventListener('pointerdown', e => { if (!$('finder').contains(e.target)) $('results').hidden = true; });
 $('prev').onclick = () => { page--; draw(); };
 $('next').onclick = () => { page++; draw(); };
+// Sharing: the setup (not the card list) is compressed into the part of the link after #.
+const FIELDS = ['name', 'query', 'order', 'then', 'dir', 'cols', 'rows', 'copies', 'keep'];
+const pipe = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+
+async function shareLink(b) {
+  const json = JSON.stringify(Object.fromEntries(FIELDS.map(k => [k, b[k]])));
+  const bytes = await pipe(new TextEncoder().encode(json), new CompressionStream('deflate-raw'));
+  const code = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return location.href.split('#')[0] + '#b=' + code;
+}
+
+async function importLink(text) {
+  if (busy) return;
+  let d;
+  try {
+    const raw = atob(text.trim().split('#b=')[1].replace(/-/g, '+').replace(/_/g, '/'));
+    d = JSON.parse(new TextDecoder().decode(await pipe(Uint8Array.from(raw, ch => ch.charCodeAt(0)), new DecompressionStream('deflate-raw'))));
+    if (typeof d.query !== 'string' || !d.query.trim()) throw 0;
+  } catch { $('status').textContent = 'That link does not contain a binder setup.'; return; }
+  if (!confirm(`Add the shared binder "${d.name}"?`)) return;
+  const num = (v, max) => Math.min(max, Math.max(1, parseInt(v) || 1));
+  const b = {id: String(Date.now()), name: String(d.name || 'Shared binder'), query: d.query,
+    order: d.order in compare ? d.order : 'released', then: d.then in compare ? d.then : 'name', dir: d.dir === 'desc' ? 'desc' : 'asc',
+    cols: num(d.cols, 12), rows: num(d.rows, 12), copies: num(d.copies, 20), keep: !!d.keep};
+  state.binders.push(b); state.current = b.id;
+  persist(); show();
+  $('setup').open = false;
+  load(b);
+}
+
+$('share').onclick = async () => {
+  const b = current();
+  if (!b) { $('status').textContent = 'Save a binder first.'; return; }
+  const url = await shareLink(b);
+  try {
+    if (navigator.share) await navigator.share({title: b.name, url});
+    else { await navigator.clipboard.writeText(url); $('status').textContent = 'Link copied.'; }
+  } catch (e) {
+    if (e.name !== 'AbortError') prompt('Copy this link:', url);
+  }
+};
+$('import').onclick = () => { const t = prompt('Paste a shared binder link:'); if (t) importLink(t); };
+function checkHash() {
+  if (!location.hash.startsWith('#b=')) return;
+  const link = location.href;
+  history.replaceState(null, '', location.pathname + location.search);
+  importLink(link);
+}
+window.onhashchange = checkHash;
 show();
+checkHash();
 </script>
 </body>
 </html>
