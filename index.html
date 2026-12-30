@@ -21,6 +21,10 @@ button.main{background:var(--acc);border-color:var(--acc);color:var(--bg)}
 #finder{position:relative}
 #results{position:absolute;top:100%;left:0;right:0;z-index:10;max-height:min(17rem,45vh);overflow-y:auto;overscroll-behavior:contain;background:var(--card);border:1px solid var(--acc);border-radius:8px;box-shadow:0 8px 24px #0006;padding:4px}
 #results:empty,#results[hidden]{display:none}
+#more{position:relative;display:inline-block}
+#menu{position:absolute;top:100%;right:0;z-index:20;display:flex;flex-direction:column;gap:4px;min-width:10rem;padding:4px;background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px #0006}
+#menu[hidden]{display:none}
+#menu button{margin:0;width:100%;text-align:left;white-space:nowrap}
 .hit{display:block;width:100%;text-align:left;margin:4px 0}
 #grid{display:grid;gap:4px;margin-top:8px}
 .slot{aspect-ratio:63/88;border:1px solid var(--line);border-radius:6px;overflow:hidden;position:relative;font-size:.65rem;padding:3px;overflow-wrap:anywhere}
@@ -34,7 +38,7 @@ button.main{background:var(--acc);border-color:var(--acc);color:var(--bg)}
 <section>
 <label for="pick">Binder</label>
 <select id="pick"></select>
-<button id="new">New</button><button id="refresh">Refresh cards</button><button id="del">Delete</button><button id="share">Share</button><button id="import">Import link</button>
+<button id="new">New</button><button id="refresh">Refresh cards</button><button id="del">Delete</button><span id="more"><button id="moreBtn" aria-label="More options" aria-expanded="false">…</button><span id="menu" hidden><button id="share">Share</button><button id="import">Import link</button></span></span>
 <p class="status" id="status" role="status"></p>
 </section>
 
@@ -310,6 +314,11 @@ $('share').onclick = async () => {
   }
 };
 $('import').onclick = () => { const t = prompt('Paste a shared binder link:'); if (t) importLink(t); };
+function setMenu(open) { $('menu').hidden = !open; $('moreBtn').setAttribute('aria-expanded', open); }
+$('moreBtn').onclick = () => setMenu($('menu').hidden);
+$('menu').addEventListener('click', () => setMenu(false));
+document.addEventListener('pointerdown', e => { if (!$('more').contains(e.target)) setMenu(false); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') setMenu(false); });
 function checkHash() {
   if (!location.hash.startsWith('#b=')) return;
   const link = location.href;
