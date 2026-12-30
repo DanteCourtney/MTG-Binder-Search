@@ -44,9 +44,11 @@ button.main{background:var(--acc);border-color:var(--acc);color:var(--bg)}
 <label for="query">Scryfall queries (one per line, or separated by ;)</label><textarea id="query" rows="3" placeholder="e.g. set:lrw"></textarea>
 <div class="row">
 <div><label for="order">Sort by</label><select id="order">
-<option value="released">Release date</option><option value="name">Name</option><option value="set">Set and number</option><option value="color">Color</option><option value="cmc">Mana value, then name</option><option value="rarity">Rarity</option></select></div>
+<option value="released">Release date</option><option value="name">Name</option><option value="set">Set and number</option><option value="color">Color</option><option value="cmc">Mana value</option><option value="rarity">Rarity</option></select></div>
 <div><label for="dir">Direction</label><select id="dir"><option value="asc">Ascending</option><option value="desc">Descending</option></select></div>
 </div>
+<div id="thenBox"><label for="then">Then by</label><select id="then">
+<option value="name">Name</option><option value="released">Release date</option><option value="set">Set and number</option><option value="color">Color</option><option value="cmc">Mana value</option><option value="rarity">Rarity</option></select></div>
 <div class="row">
 <div><label for="cols">Columns</label><input id="cols" type="number" min="1" max="12"></div>
 <div><label for="rows">Rows</label><input id="rows" type="number" min="1" max="12"></div>
@@ -93,6 +95,24 @@ function layout(cards, size, copies, keep) {
   return out;
 }
 
+const num = (x, y) => x.localeCompare(y, undefined, {numeric: true});
+const compare = {
+  name: (x, y) => x.n.localeCompare(y.n),
+  released: (x, y) => x.d.localeCompare(y.d),
+  set: (x, y) => num(x.s, y.s) || num(x.c, y.c),
+  color: (x, y) => x.k - y.k,
+  cmc: (x, y) => x.v - y.v,
+  rarity: (x, y) => x.r - y.r
+};
+// W, U, B, R, G, then multicolor, colorless, lands
+function colorRank(c, face) {
+  const colors = c.colors || face.colors || [];
+  if (colors.length > 1) return 5;
+  if (colors.length) return 'WUBRG'.indexOf(colors[0]);
+  return (c.type_line || '').split('//')[0].includes('Land') ? 7 : 6;
+}
+const RARITY = ['common', 'uncommon', 'rare', 'special', 'mythic', 'bonus'];
+
 async function fetchCards(b) {
   const queries = b.query.split(/[;\n]/).map(q => q.trim()).filter(Boolean);
   const cards = [], seen = new Set();
@@ -110,14 +130,14 @@ async function fetchCards(b) {
         const id = c.set + ' ' + c.collector_number;
         if (seen.has(id)) continue;
         seen.add(id);
-        cards.push({v: c.cmc ?? 0, n: c.name, s: c.set.toUpperCase(), c: c.collector_number, i: face.image_uris?.small || ''});
+        cards.push({v: c.cmc ?? 0, d: c.released_at || '', k: colorRank(c, face), r: RARITY.indexOf(c.rarity), n: c.name, s: c.set.toUpperCase(), c: c.collector_number, i: face.image_uris?.small || ''});
       }
       $('status').textContent = `Query ${n + 1} of ${queries.length}: ${cards.length} cards so far…`;
       url = data.has_more ? data.next_page : null;
     }
-    if (b.order === 'cmc') {
-      const sign = b.dir === 'desc' ? -1 : 1;
-      cards.push(...cards.splice(start).sort((x, y) => sign * (x.v - y.v) || x.n.localeCompare(y.n)));
+    if (b.order !== 'set') {
+      const sign = b.dir === 'desc' ? -1 : 1, first = compare[b.order], second = compare[b.then || 'name'];
+      cards.push(...cards.splice(start).sort((x, y) => sign * first(x, y) || second(x, y) || compare.name(x, y)));
     }
   }
   return cards;
@@ -137,6 +157,13 @@ async function load(b) {
   } finally { busy = false; }
 }
 
+function syncThen() {
+  const order = $('order').value;
+  $('thenBox').hidden = order === 'set';
+  for (const o of $('then').options) o.hidden = o.disabled = o.value === order;
+  if ($('then').selectedOptions[0]?.disabled) $('then').value = order === 'name' ? 'released' : 'name';
+}
+
 function show() {
   const sel = $('pick');
   sel.replaceChildren(...state.binders.map(b => new Option(b.name, b.id)));
@@ -145,6 +172,8 @@ function show() {
   const f = b || {name: '', query: '', order: 'released', dir: 'asc', cols: 3, rows: 3, copies: 1, keep: true};
   for (const k of ['name', 'query', 'order', 'dir', 'cols', 'rows', 'copies']) $(k).value = f[k];
   $('keep').checked = f.keep;
+  $('then').value = f.then || 'name';
+  syncThen();
   if (!b) $('setup').open = true;
   slots = b?.cards ? layout(b.cards, b.cols * b.rows, b.copies, b.keep) : [];
   page = 0; mark = null;
@@ -209,8 +238,8 @@ $('save').onclick = () => {
   let b = current();
   if (!b) { b = {id: String(Date.now())}; state.binders.push(b); state.current = b.id; }
   const num = (id, max) => Math.min(max, Math.max(1, parseInt($(id).value) || 1));
-  const changed = b.query !== query || b.order !== $('order').value || b.dir !== $('dir').value;
-  Object.assign(b, {name: $('name').value.trim() || 'Untitled binder', query, order: $('order').value, dir: $('dir').value,
+  const changed = b.query !== query || b.order !== $('order').value || b.then !== $('then').value || b.dir !== $('dir').value;
+  Object.assign(b, {name: $('name').value.trim() || 'Untitled binder', query, order: $('order').value, then: $('then').value, dir: $('dir').value,
     cols: num('cols', 12), rows: num('rows', 12), copies: num('copies', 20), keep: $('keep').checked});
   if (changed) delete b.cards;
   persist(); show();
@@ -227,6 +256,7 @@ $('del').onclick = () => {
   state.current = state.binders[0]?.id ?? null;
   persist(); show();
 };
+$('order').onchange = syncThen;
 $('find').oninput = find;
 $('find').onfocus = find;
 $('find').onkeydown = e => { if (e.key === 'Escape') $('results').hidden = true; };
