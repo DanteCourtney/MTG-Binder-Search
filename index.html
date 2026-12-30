@@ -142,6 +142,7 @@ async function fetchCards(b) {
       cards.push(...cards.splice(start).sort((x, y) => sign * first(x, y) || second(x, y) || compare.name(x, y)));
     }
   }
+  if (!cards.length) throw new Error(queries.length > 1 ? 'none of the queries matched any cards.' : 'the query matched no cards.');
   return {cards, empty};
 }
 
