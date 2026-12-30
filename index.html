@@ -41,7 +41,7 @@ button.main{background:var(--acc);border-color:var(--acc);color:var(--bg)}
 <details id="setup">
 <summary>Binder setup</summary>
 <label for="name">Name</label><input id="name">
-<label for="query">Scryfall query</label><textarea id="query" rows="3" placeholder="e.g. set:lrw"></textarea>
+<label for="query">Scryfall queries (one per line, or separated by ;)</label><textarea id="query" rows="3" placeholder="e.g. set:lrw"></textarea>
 <div class="row">
 <div><label for="order">Sort by</label><select id="order">
 <option value="released">Release date</option><option value="name">Name</option><option value="set">Set and number</option><option value="color">Color</option><option value="cmc">Mana value</option><option value="rarity">Rarity</option></select></div>
@@ -94,19 +94,26 @@ function layout(cards, size, copies, keep) {
 }
 
 async function fetchCards(b) {
-  let url = 'https://api.scryfall.com/cards/search?' + new URLSearchParams({q: b.query, order: b.order, dir: b.dir});
-  const cards = [];
-  while (url) {
-    const res = await fetch(url);
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.details || 'Scryfall error ' + res.status);
-    for (const c of data.data) {
-      const face = c.image_uris ? c : (c.card_faces || [])[0] || {};
-      cards.push({n: c.name, s: c.set.toUpperCase(), c: c.collector_number, i: face.image_uris?.small || ''});
+  const queries = b.query.split(/[;\n]/).map(q => q.trim()).filter(Boolean);
+  const cards = [], seen = new Set();
+  let requests = 0;
+  for (const [n, q] of queries.entries()) {
+    let url = 'https://api.scryfall.com/cards/search?' + new URLSearchParams({q, order: b.order, dir: b.dir});
+    while (url) {
+      if (requests++) await new Promise(r => setTimeout(r, 550));
+      const res = await fetch(url);
+      const data = await res.json();
+      if (!res.ok) throw new Error(`"${q}": ` + (data.details || 'Scryfall error ' + res.status));
+      for (const c of data.data) {
+        const face = c.image_uris ? c : (c.card_faces || [])[0] || {};
+        const id = c.set + ' ' + c.collector_number;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        cards.push({n: c.name, s: c.set.toUpperCase(), c: c.collector_number, i: face.image_uris?.small || ''});
+      }
+      $('status').textContent = `Query ${n + 1} of ${queries.length}: ${cards.length} cards so far…`;
+      url = data.has_more ? data.next_page : null;
     }
-    $('status').textContent = `Loading ${cards.length} of ${data.total_cards}…`;
-    url = data.has_more ? data.next_page : null;
-    if (url) await new Promise(r => setTimeout(r, 550));
   }
   return cards;
 }
@@ -193,7 +200,7 @@ function find() {
 $('save').onclick = () => {
   if (busy) return;
   const query = $('query').value.trim();
-  if (!query) { $('status').textContent = 'Enter a Scryfall query first.'; return; }
+  if (!query.replace(/[;\s]/g, '')) { $('status').textContent = 'Enter a Scryfall query first.'; return; }
   let b = current();
   if (!b) { b = {id: String(Date.now())}; state.binders.push(b); state.current = b.id; }
   const num = (id, max) => Math.min(max, Math.max(1, parseInt($(id).value) || 1));
