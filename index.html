@@ -117,6 +117,7 @@ async function fetchCards(b) {
   const queries = b.query.split(/[;\n]/).map(q => q.trim()).filter(Boolean);
   const cards = [], seen = new Set();
   let requests = 0;
+  const empty = [];
   for (const [n, q] of queries.entries()) {
     const start = cards.length;
     let url = 'https://api.scryfall.com/cards/search?' + new URLSearchParams({q, order: b.order, dir: b.dir});
@@ -124,6 +125,7 @@ async function fetchCards(b) {
       if (requests++) await new Promise(r => setTimeout(r, 550));
       const res = await fetch(url);
       const data = await res.json();
+      if (res.status === 404 && data.code === 'not_found') { empty.push(q); break; }
       if (!res.ok) throw new Error(`"${q}": ` + (data.details || 'Scryfall error ' + res.status));
       for (const c of data.data) {
         const face = c.image_uris ? c : (c.card_faces || [])[0] || {};
@@ -140,7 +142,7 @@ async function fetchCards(b) {
       cards.push(...cards.splice(start).sort((x, y) => sign * first(x, y) || second(x, y) || compare.name(x, y)));
     }
   }
-  return cards;
+  return {cards, empty};
 }
 
 async function load(b) {
@@ -148,9 +150,11 @@ async function load(b) {
   busy = true;
   $('status').textContent = 'Loading from Scryfall…';
   try {
-    b.cards = await fetchCards(b);
+    const {cards, empty} = await fetchCards(b);
+    b.cards = cards;
     const saved = persist();
     show();
+    if (empty.length) $('status').textContent += `. ${empty.length} ${empty.length > 1 ? 'queries' : 'query'} matched nothing: ${empty.slice(0, 3).join('; ')}${empty.length > 3 ? '…' : ''}`;
     if (!saved) $('status').textContent += ' (not saved)';
   } catch (e) {
     $('status').textContent = 'Could not load cards: ' + e.message;
