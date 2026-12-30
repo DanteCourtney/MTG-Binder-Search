@@ -44,7 +44,7 @@ button.main{background:var(--acc);border-color:var(--acc);color:var(--bg)}
 <label for="query">Scryfall queries (one per line, or separated by ;)</label><textarea id="query" rows="3" placeholder="e.g. set:lrw"></textarea>
 <div class="row">
 <div><label for="order">Sort by</label><select id="order">
-<option value="released">Release date</option><option value="name">Name</option><option value="set">Set and number</option><option value="color">Color</option><option value="cmc">Mana value</option><option value="rarity">Rarity</option></select></div>
+<option value="released">Release date</option><option value="name">Name</option><option value="set">Set and number</option><option value="color">Color</option><option value="cmc">Mana value, then name</option><option value="rarity">Rarity</option></select></div>
 <div><label for="dir">Direction</label><select id="dir"><option value="asc">Ascending</option><option value="desc">Descending</option></select></div>
 </div>
 <div class="row">
@@ -98,6 +98,7 @@ async function fetchCards(b) {
   const cards = [], seen = new Set();
   let requests = 0;
   for (const [n, q] of queries.entries()) {
+    const start = cards.length;
     let url = 'https://api.scryfall.com/cards/search?' + new URLSearchParams({q, order: b.order, dir: b.dir});
     while (url) {
       if (requests++) await new Promise(r => setTimeout(r, 550));
@@ -109,10 +110,14 @@ async function fetchCards(b) {
         const id = c.set + ' ' + c.collector_number;
         if (seen.has(id)) continue;
         seen.add(id);
-        cards.push({n: c.name, s: c.set.toUpperCase(), c: c.collector_number, i: face.image_uris?.small || ''});
+        cards.push({v: c.cmc ?? 0, n: c.name, s: c.set.toUpperCase(), c: c.collector_number, i: face.image_uris?.small || ''});
       }
       $('status').textContent = `Query ${n + 1} of ${queries.length}: ${cards.length} cards so far…`;
       url = data.has_more ? data.next_page : null;
+    }
+    if (b.order === 'cmc') {
+      const sign = b.dir === 'desc' ? -1 : 1;
+      cards.push(...cards.splice(start).sort((x, y) => sign * (x.v - y.v) || x.n.localeCompare(y.n)));
     }
   }
   return cards;
