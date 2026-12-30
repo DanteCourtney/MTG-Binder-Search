@@ -18,7 +18,10 @@ button{cursor:pointer;width:auto;margin:8px 6px 0 0}
 button.main{background:var(--acc);border-color:var(--acc);color:var(--bg)}
 .row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
 .status{color:var(--mute);font-size:.9rem;margin:8px 0 0}
-.hit{display:block;width:100%;text-align:left;margin:6px 0 0}
+#finder{position:relative}
+#results{position:absolute;top:100%;left:0;right:0;z-index:10;max-height:min(17rem,45vh);overflow-y:auto;overscroll-behavior:contain;background:var(--card);border:1px solid var(--acc);border-radius:8px;box-shadow:0 8px 24px #0006;padding:4px}
+#results:empty,#results[hidden]{display:none}
+.hit{display:block;width:100%;text-align:left;margin:4px 0}
 #grid{display:grid;gap:4px;margin-top:8px}
 .slot{aspect-ratio:63/88;border:1px solid var(--line);border-radius:6px;overflow:hidden;position:relative;font-size:.65rem;padding:3px;overflow-wrap:anywhere}
 .slot img{position:absolute;inset:0;width:100%;height:100%}
@@ -38,7 +41,7 @@ button.main{background:var(--acc);border-color:var(--acc);color:var(--bg)}
 <details id="setup">
 <summary>Binder setup</summary>
 <label for="name">Name</label><input id="name">
-<label for="query">Scryfall query</label><textarea id="query" rows="3"></textarea>
+<label for="query">Scryfall query</label><textarea id="query" rows="3" placeholder="e.g. set:lrw"></textarea>
 <div class="row">
 <div><label for="order">Sort by</label><select id="order">
 <option value="released">Release date</option><option value="name">Name</option><option value="set">Set and number</option><option value="color">Color</option><option value="cmc">Mana value</option><option value="rarity">Rarity</option></select></div>
@@ -54,9 +57,11 @@ button.main{background:var(--acc);border-color:var(--acc);color:var(--bg)}
 </details>
 
 <section>
+<div id="finder">
 <label for="find">Find a card</label>
-<input id="find" type="search" placeholder="e.g. lord of atl" autocomplete="off">
+<input id="find" type="search" placeholder="e.g. Lord of Atlantis" autocomplete="off">
 <div id="results"></div>
+</div>
 </section>
 
 <section id="view" hidden>
@@ -125,7 +130,7 @@ function show() {
   sel.replaceChildren(...state.binders.map(b => new Option(b.name, b.id)));
   const b = current();
   if (b) sel.value = b.id;
-  const f = b || {name: '', query: 't:merfolk unique:cards prefer:oldest game:paper include:extras -is:promo -st:memorabilia', order: 'released', dir: 'asc', cols: 3, rows: 3, copies: 1, keep: true};
+  const f = b || {name: '', query: '', order: 'released', dir: 'asc', cols: 3, rows: 3, copies: 1, keep: true};
   for (const k of ['name', 'query', 'order', 'dir', 'cols', 'rows', 'copies']) $(k).value = f[k];
   $('keep').checked = f.keep;
   if (!b) $('setup').open = true;
@@ -167,6 +172,8 @@ function draw() {
 function find() {
   const b = current(), q = $('find').value.trim().toLowerCase();
   $('results').replaceChildren();
+  $('results').hidden = false;
+  $('results').scrollTop = 0;
   if (!q || !b?.cards) return;
   const size = b.cols * b.rows;
   const hits = b.cards.map((c, i) => [c, i]).filter(([c]) => c.n.toLowerCase().includes(q));
@@ -177,7 +184,7 @@ function find() {
     const btn = document.createElement('button');
     btn.className = 'hit';
     btn.textContent = `${c.n} (${c.s}): ${where(first)}` + (last > first ? ` to ${where(last)}` : '');
-    btn.onclick = () => { page = Math.floor(first / size); mark = i; draw(); $('view').scrollIntoView({behavior: 'smooth'}); };
+    btn.onclick = () => { page = Math.floor(first / size); mark = i; draw(); $('results').hidden = true; $('find').blur(); $('view').scrollIntoView({behavior: 'smooth'}); };
     $('results').append(btn);
   }
   if (hits.length > 20) $('results').append(`${hits.length - 20} more, keep typing.`);
@@ -209,6 +216,9 @@ $('del').onclick = () => {
   persist(); show();
 };
 $('find').oninput = find;
+$('find').onfocus = find;
+$('find').onkeydown = e => { if (e.key === 'Escape') $('results').hidden = true; };
+document.addEventListener('pointerdown', e => { if (!$('finder').contains(e.target)) $('results').hidden = true; });
 $('prev').onclick = () => { page--; draw(); };
 $('next').onclick = () => { page++; draw(); };
 show();
